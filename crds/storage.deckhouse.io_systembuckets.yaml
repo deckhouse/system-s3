@@ -76,8 +76,8 @@ spec:
 
           **The consumer has to renew its credentials.** Ask for a key near the
           end of its lifetime rather than on every request — every request
-          mints a key, and a bucket is allowed at most 50 unexpired ones at a
-          time.
+          mints a key, and a bucket is allowed at most `spec.maxTemporaryKeys`
+          unexpired ones at a time.
         properties:
           spec:
             description: Desired state of the bucket.
@@ -93,6 +93,24 @@ spec:
                 minLength: 3
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
+              maxTemporaryKeys:
+                default: 200
+                description: |-
+                  How many unexpired temporary keys the bucket can have at once.
+
+                  Every request for credentials mints a key that lives for 15 to 30
+                  minutes. A request past the limit is refused with 400
+                  `LimitExceeded` until a key expires. Raise it for a bucket with many
+                  consumers: each consumer process needs one key, and a second one
+                  while it renews; a restarted process leaves its key behind until it
+                  expires.
+
+                  It can be raised and lowered at any time. Lowering it revokes
+                  nothing: the keys already issued stay valid until they expire.
+                format: int32
+                maximum: 2000
+                minimum: 2
+                type: integer
               size:
                 default: 1Gi
                 description: |-

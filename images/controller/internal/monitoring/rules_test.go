@@ -267,13 +267,13 @@ func TestAlertRulesWithPromtool(t *testing.T) {
 }
 
 // tooManyTemporaryKeysTest is the promtool test of D8SystemS3TooManyTemporaryKeys
-// firing: 501 keys alive at once, one series each, which is a file nobody would
+// firing: 5001 keys alive at once, one series each, which is a file nobody would
 // read.
 func tooManyTemporaryKeysTest() map[string]interface{} {
-	series := make([]map[string]string, 0, 501)
-	for i := 0; i < 501; i++ {
+	series := make([]map[string]string, 0, 5001)
+	for i := 0; i < 5001; i++ {
 		series = append(series, map[string]string{
-			"series": fmt.Sprintf(`system_s3_temporary_key_expiration_seconds{bucket="d8-monitoring-loki",access_key_id="GK%03d",subject="system:serviceaccount:d8-monitoring:loki",write="true"}`, i),
+			"series": fmt.Sprintf(`system_s3_temporary_key_expiration_seconds{bucket="d8-monitoring-loki",access_key_id="GK%04d",subject="system:serviceaccount:d8-monitoring:loki",write="true"}`, i),
 			"values": "1800+0x30",
 		})
 	}
@@ -282,7 +282,7 @@ func tooManyTemporaryKeysTest() map[string]interface{} {
 		"evaluation_interval": "1m",
 		"tests": []map[string]interface{}{{
 			"interval":     "1m",
-			"name":         "501 temporary keys alive at once",
+			"name":         "5001 temporary keys alive at once",
 			"input_series": series,
 			"alert_rule_test": []map[string]interface{}{
 				{"eval_time": "10m", "alertname": "D8SystemS3TooManyTemporaryKeys", "exp_alerts": []interface{}{}},

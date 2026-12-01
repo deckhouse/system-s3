@@ -64,8 +64,8 @@ import (
 //
 // **The consumer has to renew its credentials.** Ask for a key near the
 // end of its lifetime rather than on every request — every request
-// mints a key, and a bucket is allowed at most 50 unexpired ones at a
-// time.
+// mints a key, and a bucket is allowed at most `spec.maxTemporaryKeys`
+// unexpired ones at a time.
 //
 // +kubebuilder:resource:scope=Namespaced,shortName=sb
 // +kubebuilder:subresource:status
@@ -153,7 +153,27 @@ type SystemBucketSpec struct {
 	// +kubebuilder:default="1Gi"
 	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(E|P|T|G|M|k|Ei|Pi|Ti|Gi|Mi|Ki)?$`
 	Size string `json:"size,omitempty"`
+
+	// How many unexpired temporary keys the bucket can have at once.
+	//
+	// Every request for credentials mints a key that lives for 15 to 30
+	// minutes. A request past the limit is refused with 400
+	// `LimitExceeded` until a key expires. Raise it for a bucket with many
+	// consumers: each consumer process needs one key, and a second one
+	// while it renews; a restarted process leaves its key behind until it
+	// expires.
+	//
+	// It can be raised and lowered at any time. Lowering it revokes
+	// nothing: the keys already issued stay valid until they expire.
+	// +optional
+	// +kubebuilder:default=200
+	// +kubebuilder:validation:Minimum=2
+	// +kubebuilder:validation:Maximum=2000
+	MaxTemporaryKeys int32 `json:"maxTemporaryKeys,omitempty"`
 }
+
+// DefaultMaxTemporaryKeys is the default of spec.maxTemporaryKeys.
+const DefaultMaxTemporaryKeys = 200
 
 // +k8s:deepcopy-gen=true
 type SystemBucketStatus struct {

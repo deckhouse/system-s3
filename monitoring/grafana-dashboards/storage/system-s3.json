@@ -230,7 +230,7 @@
     {
       "type": "stat",
       "title": "Credential refusals in the last hour",
-      "description": "How often the endpoint refused to issue temporary credentials. AccessDenied among them is RBAC working as intended; LimitExceeded means a client is asking on every request and has hit the ceiling of 50 unexpired keys per bucket.",
+      "description": "How often the endpoint refused to issue temporary credentials. AccessDenied among them is RBAC working as intended; LimitExceeded means a client is asking on every request and has hit the bucket's spec.maxTemporaryKeys (200 unexpired keys by default).",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -551,7 +551,7 @@
     {
       "type": "stat",
       "title": "Temporary keys alive",
-      "description": "Unexpired temporary credentials, each a key record in Garage until it expires. A handful of platform components renewing near expiry hold a few dozen; more than 500 for fifteen minutes is D8SystemS3TooManyTemporaryKeys, a client asking for a key per request.",
+      "description": "Unexpired temporary credentials, each a key record in Garage until it expires. A handful of platform components renewing near expiry hold a few dozen; more than 5000 for fifteen minutes is D8SystemS3TooManyTemporaryKeys, a client asking for a key per request.",
       "gridPos": {
         "h": 4,
         "w": 6,

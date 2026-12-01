@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/system-s3/images/controller/internal/backend"
 )
 
@@ -95,6 +96,35 @@ func TestLiveTemporaryKeysDoesNotConfuseBucketsWithASharedPrefix(t *testing.T) {
 	}
 	if got != 0 {
 		t.Errorf("live=%d for bucket %q, want 0: those keys belong to %q", got, "loki", "loki-staging")
+	}
+}
+
+func TestTemporaryKeyLimit(t *testing.T) {
+	bucket := &bucketInfo{
+		ID:            "b1",
+		GlobalAliases: []string{"loki"},
+		Keys: []bucketKeyPerm{
+			{AccessKeyID: "GK1", Name: "sts-loki-d8-monitoring.agent"},
+			{AccessKeyID: "GK2", Name: "sts-loki-d8-monitoring.other"},
+			{AccessKeyID: "GK3", Name: "sts-loki-d8-monitoring.gone"},
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": "GK1", "name": "sts-loki-d8-monitoring.agent", "expired": false},
+			{"id": "GK2", "name": "sts-loki-d8-monitoring.other", "expired": false},
+			{"id": "GK3", "name": "sts-loki-d8-monitoring.gone", "expired": true},
+		})
+	}))
+	defer srv.Close()
+
+	d := &Driver{log: logger.NewNop()}
+	for limit, refused := range map[int]bool{1: true, 2: true, 3: false} {
+		err := d.checkTemporaryKeyLimit(context.Background(), newAdminClient(srv.URL, "token"), bucket,
+			"loki", "system:serviceaccount:d8-monitoring:agent", limit)
+		if errors.Is(err, backend.ErrLimitExceeded) != refused || (err != nil) != refused {
+			t.Errorf("limit %d with 2 live keys: err=%v, want refused=%v", limit, err, refused)
+		}
 	}
 }
 

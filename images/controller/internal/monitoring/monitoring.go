@@ -171,8 +171,8 @@ var (
 	// It is the only place outside Garage an administrator can see who holds
 	// access to a bucket right now: the module keeps no record of the keys it
 	// mints. The access key ID is not a secret; the secret half never leaves
-	// Garage after it is handed to the caller. A bucket holds at most 50
-	// unexpired temporary keys, which bounds the series.
+	// Garage after it is handed to the caller. A bucket holds at most
+	// spec.maxTemporaryKeys unexpired keys, which bounds the series.
 	temporaryKeyExpiration = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Name:      "temporary_key_expiration_seconds",

@@ -72,14 +72,15 @@ type fakeIssuer struct {
 	bucket    string
 	subject   string
 	expiresAt time.Time
+	maxKeys   int
 	err       error
 }
 
 func (f *fakeIssuer) IssueTemporaryAccess(
-	_ context.Context, _ *backend.Store, bucketName, subject string, write bool, expiresAt time.Time,
+	_ context.Context, _ *backend.Store, bucketName, subject string, write bool, expiresAt time.Time, maxKeys int,
 ) (garage.TemporaryCredentials, error) {
 	f.calls++
-	f.bucket, f.subject, f.write, f.expiresAt = bucketName, subject, write, expiresAt
+	f.bucket, f.subject, f.write, f.expiresAt, f.maxKeys = bucketName, subject, write, expiresAt, maxKeys
 	if f.err != nil {
 		return garage.TemporaryCredentials{}, f.err
 	}
@@ -392,7 +393,7 @@ func TestTheKeyLimitIsLimitExceeded(t *testing.T) {
 		ok:      true,
 		allowed: map[string]bool{subresourceWrite: true},
 	}
-	err := fmt.Errorf("%w: bucket \"d8-monitoring-loki\" already has 50", backend.ErrLimitExceeded)
+	err := fmt.Errorf("%w: bucket \"d8-monitoring-loki\" already has 200", backend.ErrLimitExceeded)
 	srv := testServer(t, auth, &fakeIssuer{err: err}, readyBucket("d8-monitoring-loki"))
 	before := stsCount(t, "d8-monitoring", "loki", "LimitExceeded")
 
@@ -406,6 +407,29 @@ func TestTheKeyLimitIsLimitExceeded(t *testing.T) {
 	}
 	if got := stsCount(t, "d8-monitoring", "loki", "LimitExceeded") - before; got != 1 {
 		t.Errorf("LimitExceeded counted %v times, want 1", got)
+	}
+}
+
+func TestTheKeyLimitComesFromTheBucket(t *testing.T) {
+	auth := &fakeAuthorizer{
+		user:    authnv1.UserInfo{Username: "system:serviceaccount:d8-monitoring:loki"},
+		ok:      true,
+		allowed: map[string]bool{subresourceWrite: true},
+	}
+	for spec, want := range map[int32]int{0: v1alpha1.DefaultMaxTemporaryKeys, 2: 2, 2000: 2000} {
+		bucket := readyBucket("d8-monitoring-loki")
+		bucket.Spec.MaxTemporaryKeys = spec
+		issuer := &fakeIssuer{}
+		srv := testServer(t, auth, issuer, bucket)
+
+		rec := post(t, srv, "/d8-monitoring/loki", url.Values{"WebIdentityToken": {"a-token"}})
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("maxTemporaryKeys=%d: status=%d body=%s", spec, rec.Code, rec.Body.String())
+		}
+		if issuer.maxKeys != want {
+			t.Errorf("maxTemporaryKeys=%d: limit=%d, want %d", spec, issuer.maxKeys, want)
+		}
 	}
 }
 

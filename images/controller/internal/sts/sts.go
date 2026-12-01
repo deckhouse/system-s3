@@ -90,7 +90,7 @@ const (
 // Issuer is the piece of the driver this endpoint needs.
 type Issuer interface {
 	IssueTemporaryAccess(
-		ctx context.Context, store *backend.Store, bucketName, subject string, write bool, expiresAt time.Time,
+		ctx context.Context, store *backend.Store, bucketName, subject string, write bool, expiresAt time.Time, maxKeys int,
 	) (garage.TemporaryCredentials, error)
 }
 
@@ -231,7 +231,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	expiresAt := s.now().Add(duration)
-	creds, err := s.Issuer.IssueTemporaryAccess(ctx, s.Store, bucketName, user.Username, write, expiresAt)
+	creds, err := s.Issuer.IssueTemporaryAccess(ctx, s.Store, bucketName, user.Username, write, expiresAt, maxTemporaryKeys(bucket))
 	if unavailable, ok := backend.AsUnavailable(err); ok {
 		// Not a fault: the store will take the request again shortly — a switch to
 		// a new cluster, a replica the others have not given up on yet. A 503 with
@@ -289,6 +289,13 @@ func backendBucket(bucket *v1alpha1.SystemBucket, getErr error, namespace, name 
 		return "", fmt.Errorf("the SystemBucket %s/%s has no bucket in the backend yet", namespace, name)
 	}
 	return bucket.Status.BucketName, nil
+}
+
+func maxTemporaryKeys(bucket *v1alpha1.SystemBucket) int {
+	if bucket.Spec.MaxTemporaryKeys > 0 {
+		return int(bucket.Spec.MaxTemporaryKeys)
+	}
+	return v1alpha1.DefaultMaxTemporaryKeys
 }
 
 // bucketFromRequest takes the bucket from the path, falling back to RoleArn.

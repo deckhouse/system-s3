@@ -222,10 +222,26 @@ buckets that do not exist.
 **Reuse the key you are given until it expires.** Every request mints a new key,
 and that key stays alive for the rest of its lifetime (30 minutes by default)
 whether the client still wants it or not, in metadata Garage replicates to every
-node. One bucket is therefore allowed at most 50 unexpired temporary keys at a
-time: a client that asks for credentials on every request reaches that limit and
-is refused, with the reason. A well-behaved client holds one key and renews it
-near the end of its lifetime.
+node. One bucket is therefore allowed at most `spec.maxTemporaryKeys` unexpired
+temporary keys at a time (200 by default, from 2 to 2000): a client that asks for
+credentials on every request reaches that limit and is refused with 400
+`LimitExceeded`. A well-behaved client holds one key and renews it near the end of
+its lifetime.
+
+Raise the limit for a bucket with many consumers: each consumer process needs one
+key, and a second one while it renews; a restarted process leaves its key behind
+until it expires. The limit can be raised and lowered at any time, and lowering it
+revokes nothing.
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha1
+kind: SystemBucket
+metadata:
+  name: loki
+  namespace: d8-monitoring
+spec:
+  maxTemporaryKeys: 500
+```
 
 ## Bucket names
 

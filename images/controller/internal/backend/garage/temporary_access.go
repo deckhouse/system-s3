@@ -39,21 +39,6 @@ import (
 // else would be a record that can disagree with the backend.
 const temporaryKeyPrefix = "sts-"
 
-// maxLiveTemporaryKeysPerBucket bounds how many unexpired temporary keys one
-// bucket can have at once.
-//
-// Nothing about the credentials endpoint costs a caller anything: it presents a
-// token it already has and gets a key. A client that asks on every request, or
-// one wedged in a retry loop, mints a key per attempt — each one a record in the
-// metadata Garage replicates to every node, each one alive for up to thirty
-// minutes whatever the caller does next. The sweeper only removes keys that have
-// already expired, so it cannot bound the rate.
-//
-// Fifty is far above any sane use: a client that renews before its half-hour is out
-// holds one or two. It is low enough that a loop is stopped in minutes rather
-// than after it has filled the key table.
-const maxLiveTemporaryKeysPerBucket = 50
-
 // TemporaryCredentials is one short-lived key pair, as handed to a caller.
 type TemporaryCredentials struct {
 	AccessKeyID     string
@@ -105,7 +90,7 @@ func unreachable(err error) error {
 // write=false grants read only. There is no owner permission: a temporary key
 // must not be able to delete the bucket it was given access to.
 func (d *Driver) IssueTemporaryAccess(
-	ctx context.Context, store *backend.Store, bucketName, subject string, write bool, expiresAt time.Time,
+	ctx context.Context, store *backend.Store, bucketName, subject string, write bool, expiresAt time.Time, maxKeys int,
 ) (TemporaryCredentials, error) {
 	store, migration, err := d.servingPlane(ctx, store)
 	if err != nil {
@@ -138,21 +123,8 @@ func (d *Driver) IssueTemporaryAccess(
 		return TemporaryCredentials{}, fmt.Errorf("bucket %q does not exist", bucketName)
 	}
 
-	live, err := d.liveTemporaryKeys(ctx, svc, b)
-	if err != nil {
-		return TemporaryCredentials{}, unreachable(err)
-	}
-	if live >= maxLiveTemporaryKeysPerBucket {
-		// Refused, not queued and not silently granted. The caller is asking faster
-		// than its credentials expire, which is a client that does not reuse what it
-		// is given — and answering it would go on costing the cluster a key record
-		// per request until somebody noticed.
-		d.log.Error("too many live temporary credentials for one bucket; refusing to issue more",
-			"bucket", bucketName, "subject", subject, "live", live, "limit", maxLiveTemporaryKeysPerBucket)
-		return TemporaryCredentials{}, fmt.Errorf(
-			"%w: bucket %q already has %d, which is the limit: "+
-				"reuse the credentials you were given until they expire instead of asking for new ones",
-			backend.ErrLimitExceeded, bucketName, live)
+	if err := d.checkTemporaryKeyLimit(ctx, svc, b, bucketName, subject, maxKeys); err != nil {
+		return TemporaryCredentials{}, err
 	}
 
 	key, err := svc.createExpiringKey(ctx, temporaryKeyName(bucketName, subject), expiresAt)
@@ -174,6 +146,31 @@ func (d *Driver) IssueTemporaryAccess(
 		SecretAccessKey: key.SecretAccessKey,
 		ExpiresAt:       expiresAt,
 	}, nil
+}
+
+// checkTemporaryKeyLimit refuses a key to a bucket that already has maxKeys
+// unexpired ones.
+//
+// Asking costs the caller nothing: a client that asks on every request, or one
+// in a retry loop, mints a key per attempt, each a record Garage replicates to
+// every node and keeps for up to thirty minutes. The sweeper removes only keys
+// that have already expired, so it cannot bound the rate.
+func (d *Driver) checkTemporaryKeyLimit(
+	ctx context.Context, svc *adminClient, bucket *bucketInfo, bucketName, subject string, maxKeys int,
+) error {
+	live, err := d.liveTemporaryKeys(ctx, svc, bucket)
+	if err != nil {
+		return unreachable(err)
+	}
+	if live < maxKeys {
+		return nil
+	}
+	d.log.Error("too many live temporary credentials for one bucket; refusing to issue more",
+		"bucket", bucketName, "subject", subject, "live", live, "limit", maxKeys)
+	return fmt.Errorf(
+		"%w: bucket %q has %d and spec.maxTemporaryKeys allows %d: "+
+			"reuse the credentials you were given until they expire instead of asking for new ones",
+		backend.ErrLimitExceeded, bucketName, live, maxKeys)
 }
 
 // temporaryKeyName is the display name a temporary key carries in Garage: the

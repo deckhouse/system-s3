@@ -1,0 +1,53 @@
+--- a/src/api/admin/bucket.rs
++++ b/src/api/admin/bucket.rs
+@@ -3,6 +3,7 @@
+ use std::time::Duration;
+ 
+ use chrono::DateTime;
++use futures::stream::StreamExt;
+ 
+ use garage_util::crdt::*;
+ use garage_util::data::*;
+@@ -589,6 +590,7 @@
+ 	helper
+ 		.set_bucket_key_permissions(bucket.id, &key.key_id, perm)
+ 		.await?;
++	drop(helper);
+ 
+ 	bucket_info_results(garage, bucket.id).await
+ }
+@@ -705,13 +707,20 @@
+ 		.filter(|(_, _, p)| *p)
+ 		.map(|((k, _), _, _)| k);
+ 
++	let key_ids = keys1
++		.chain(keys2)
++		.cloned()
++		.collect::<std::collections::HashSet<String>>();
++	let mut lookups = futures::stream::iter(key_ids.into_iter().map(|key_id| async move {
++		let key = garage.key_table.get(&EmptyKey, &key_id).await;
++		(key_id, key)
++	}))
++	.buffer_unordered(64);
++
+ 	let mut relevant_keys = HashMap::new();
+-	for key_id in keys1.chain(keys2) {
+-		if relevant_keys.contains_key(key_id) {
+-			continue;
+-		}
+-		if let Some(key) = garage.key_table.get(&EmptyKey, key_id).await? {
+-			relevant_keys.insert(key_id.clone(), key);
++	while let Some((key_id, key)) = lookups.next().await {
++		if let Some(key) = key? {
++			relevant_keys.insert(key_id, key);
+ 		} else {
+ 			warn!(
+ 				"Bucket {:?} references non-existent key {}",
+@@ -719,6 +728,7 @@
+ 			);
+ 		}
+ 	}
++	drop(lookups);
+ 	relevant_keys.retain(|_, k| !k.is_deleted());
+ 
+ 	let quotas = state.quotas.get();

@@ -14,6 +14,13 @@ image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
 from: {{ index $.Images "builder/src" }}
 final: false
 
+git:
+  - add: /images/{{ .ImageName }}/patches
+    to: /patches
+    stageDependencies:
+      install:
+        - "**/*"
+
 secrets:
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
@@ -21,6 +28,7 @@ secrets:
 shell:
   install:
     - git clone --depth 1 --branch {{ $garageVersion }} $(cat /run/secrets/SOURCE_REPO)/deuxfleurs-org/garage.git /src
+    - git -C /src apply --verbose /patches/*.patch
     - rm -rf /src/.git
 
 ---
