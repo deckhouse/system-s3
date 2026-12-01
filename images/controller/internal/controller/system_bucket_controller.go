@@ -119,6 +119,9 @@ type bucketObserved struct {
 	// (see sizeCondition). It sits outside the stage builder: it is not a stage,
 	// and a bucket whose volumes are still growing is Ready all the same.
 	sizeUpToDate *metav1.Condition
+
+	// migrating is true while the store is moving or changing its replica count.
+	migrating bool
 }
 
 // AddSystemBucketReconcilerToManager wires the SystemBucket reconciler.
@@ -253,6 +256,7 @@ func (r *SystemBucketReconciler) reconcileNormal(ctx context.Context, bucket *v1
 	// SystemBucket in a fresh cluster does not wait for the background tick.
 	state, err := r.Store.Ensure(ctx)
 	observed.endpoint = state.Endpoint
+	observed.migrating = state.MigrationPhase != ""
 	if err != nil || !state.Ready {
 		status.Set(v1alpha1.SystemBucketConditionBucketReady, metav1.ConditionFalse, "WaitingForDependency",
 			"the system storage dependency is not available; see Module/system-s3 conditions")
@@ -485,6 +489,9 @@ func (r *SystemBucketReconciler) ensureConnectionConfigMap(
 			cm.Data[v1alpha1.ConnectionKeyAWSEndpointSTS] = endpoint
 			cm.Data[v1alpha1.ConnectionKeyAWSEndpointS3] = state.Endpoint
 			cm.Data[v1alpha1.ConnectionKeyAWSRegion] = state.Region
+			if state.KeysGeneration != "" {
+				cm.Data[v1alpha1.ConnectionKeyKeysGeneration] = state.KeysGeneration
+			}
 		}
 		return controllerutil.SetControllerReference(bucket, cm, r.Scheme)
 	})
@@ -598,6 +605,11 @@ func (r *SystemBucketReconciler) finish(
 		// Ready, but a raised size has not taken effect yet. Growing volumes is
 		// minutes, not the resync interval: come back at the plain cadence, so
 		// SizeUpToDate turns True close to when it does.
+		return ctrl.Result{RequeueAfter: r.Cfg.RequeueInterval}, nil
+	}
+	if status.Ready() && observed.migrating {
+		// The keys handed out can stop being good at any pass of a migration, and
+		// the consumers learn of it from the connection ConfigMap.
 		return ctrl.Result{RequeueAfter: r.Cfg.RequeueInterval}, nil
 	}
 	if status.Ready() {

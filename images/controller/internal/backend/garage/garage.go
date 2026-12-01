@@ -333,6 +333,7 @@ func (d *Driver) EnsureStore(ctx context.Context, store *backend.Store) (state b
 
 	state.Endpoint = s3Endpoint(store, d.namespace, d.clusterDomain)
 	state.Region = "garage"
+	state.KeysGeneration = migration.keysGeneration()
 	if state.ServesSTS, err = d.servesSTS(ctx, store); err != nil {
 		return state, fmt.Errorf("find out whether the endpoint serves credentials requests: %w", err)
 	}

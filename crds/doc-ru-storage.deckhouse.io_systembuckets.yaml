@@ -105,7 +105,9 @@ spec:
                     подключения: `S3_ENDPOINT` (https), `S3_REGION`, `S3_BUCKET`,
                     `S3_CA_CERT` (CA, которым проверяется эндпоинт), а для
                     получения учётных данных — `S3_STS_ENDPOINT`,
-                    `S3_STS_AUDIENCE`, `S3_STS_CA_CERT`.
+                    `S3_STS_AUDIENCE`, `S3_STS_CA_CERT`, `S3_KEYS_GENERATION`
+                    (меняется, когда выданные ключи нужно заменить до окончания
+                    их срока).
 
                     Именно ConfigMap, а не Secret: секретного в нём ничего нет,
                     потому что долгоживущих ключей модуль не выпускает.

@@ -490,6 +490,41 @@ func TestTheConnectionHandsOutOneEndpointOnceTheReplicasServeIt(t *testing.T) {
 	}
 }
 
+func TestTheConnectionTellsThatTheKeysHaveToBeReplaced(t *testing.T) {
+	const ns, name = "d8-monitoring", "loki"
+	r, c := newReconciler(t, &fakeDriver{}, platformNS(ns), bucketFor(ns, name))
+	r.Cfg.STSEndpoint = "https://system-s3-sts.d8-system-s3.svc"
+	store := r.Store.(*fakeConverger)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		generation, phase string
+		requeue           time.Duration
+	}{
+		{"1", "", r.Cfg.ReadyResyncInterval},
+		{"1", "Copying", r.Cfg.RequeueInterval},
+		{"2", "Draining", r.Cfg.RequeueInterval},
+	} {
+		store.state.KeysGeneration, store.state.MigrationPhase = tc.generation, tc.phase
+		var res ctrl.Result
+		for range 2 {
+			var err error
+			if res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: name}}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+		}
+		if res.RequeueAfter != tc.requeue {
+			t.Errorf("phase %q: requeue after %s, want %s", tc.phase, res.RequeueAfter, tc.requeue)
+		}
+		cm := &corev1.ConfigMap{}
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: connectionConfigMapName(bucketFor(ns, name))}, cm); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got := cm.Data[v1alpha1.ConnectionKeyKeysGeneration]; got != tc.generation {
+			t.Errorf("%s=%q, want %q", v1alpha1.ConnectionKeyKeysGeneration, got, tc.generation)
+		}
+	}
+}
+
 // TestTheConnectionKeepsItsCAWhileTheSecretIsAway: a pass that cannot read the
 // certificate Secret — deleted and not yet re-created by the hook that re-issues
 // it — must not strip the CA out of every consumer's connection ConfigMap.

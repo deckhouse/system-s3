@@ -192,6 +192,12 @@ type migrationState struct {
 	recorded bool
 }
 
+// keysGeneration changes whenever the keys issued so far stop being good before
+// they expire, which is when the plane they were issued on no longer serves.
+func (s migrationState) keysGeneration() string {
+	return strconv.FormatInt(int64(s.serving), 10)
+}
+
 // migrating reports whether the store has two data planes: a move is in flight,
 // or one has just finished and the old cluster is still there.
 func (s migrationState) migrating() bool {

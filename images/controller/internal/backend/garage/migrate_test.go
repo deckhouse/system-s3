@@ -559,6 +559,36 @@ func TestCutoverGivesTheWritesBackIfItCannotFinish(t *testing.T) {
 	if got.serving != 1 {
 		t.Errorf("serving=%d, want the store still on the cluster it was on", got.serving)
 	}
+	if before, after := stuck.keysGeneration(), got.keysGeneration(); before != after {
+		t.Errorf("generation went from %q to %q, but no live key was lost", before, after)
+	}
+}
+
+func TestTheKeysGenerationChangesOnlyWithTheServingPlane(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(coreScheme(t)).Build()
+	d := testDriver(t, c, "d8-system-s3")
+	store := planeOf(systemStore(), 1, true, localSC)
+	for _, tc := range []struct {
+		state migrationState
+		want  string
+	}{
+		{migrationState{serving: 1, other: 2, phase: phaseCopying}, "1"},
+		{migrationState{serving: 1, other: 2, phase: phaseCutover}, "1"},
+		{migrationState{serving: 2, other: 1, phase: phaseDraining}, "2"},
+		{migrationState{serving: 2, phase: phaseConverged}, "2"},
+	} {
+		if err := d.saveMigrationState(ctx, store, tc.state); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := d.loadMigrationState(ctx, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := loaded.keysGeneration(); got != tc.want {
+			t.Errorf("%s: generation=%q, want %q", tc.state.phase, got, tc.want)
+		}
+	}
 }
 
 func TestCutoverTimeoutWaitsForDeltaTerminationAndDiscardsItsSuccess(t *testing.T) {

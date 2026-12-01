@@ -10,7 +10,7 @@ weight: 40
 3. Grant your consumer ServiceAccount `systembuckets/read` and, for writers, `systembuckets/write`, restricted by `resourceNames`. Owning a bucket CR does not grant the consumer access; STS checks TokenReview and SubjectAccessReview.
 4. Mount a projected token with audience `system-s3-sts`, both CAs, and WebIdentity settings from the ConfigMap. Re-read the token file on refresh because kubelet rotates it. Its one-hour example lifetime is independent of the S3 key's maximum thirty minutes.
 5. Use a caching SDK credentials provider and the response's actual `Expiration`. Do not request a key per S3 operation, store it in a Secret, or log the token/STS response. SDK requests for an hour are clamped to thirty minutes. Test refresh with one process running longer than thirty minutes.
-6. Handle outages during HA changes and early key invalidation after StorageClass cutover. Expiry-based refresh alone does not establish recovery: test reacquisition in your SDK. A key is checked when a request starts: an upload that began before its key expired runs to the end, and a multipart upload started with one key can be continued and completed with the next one, since the upload belongs to the bucket, not to the key. A multipart upload that nobody completes needs a retry or an abort; its parts are removed after 24 hours. A `403` may also indicate quota exhaustion or missing permissions; endlessly issuing new keys is not a general solution. The credentials endpoint answers `503 ServiceUnavailable` with a `Retry-After` header (in seconds) when it will be able to answer shortly: during the switch to a new cluster for write access, while the store is being provisioned, and for about a minute after a replica of a highly available store goes away; ask again after that time.
+6. Handle outages during HA changes and early key invalidation after StorageClass cutover. Expiry-based refresh alone does not establish recovery: follow `S3_KEYS_GENERATION` (see [Replacing keys before they expire](#replacing-keys-before-they-expire)). A key is checked when a request starts: an upload that began before its key expired runs to the end, and a multipart upload started with one key can be continued and completed with the next one, since the upload belongs to the bucket, not to the key. A multipart upload that nobody completes needs a retry or an abort; its parts are removed after 24 hours. A `403` may also indicate quota exhaustion or missing permissions; endlessly issuing new keys is not a general solution. The credentials endpoint answers `503 ServiceUnavailable` with a `Retry-After` header (in seconds) when it will be able to answer shortly: during the switch to a new cluster for write access, while the store is being provisioned, and for about a minute after a replica of a highly available store goes away; ask again after that time.
 7. Set request timeouts in the S3 client and retry on connection errors. When a replica of a highly available store restarts, the other replicas notice it is gone only after about 75 seconds of missed pings (a threshold fixed in Garage). Until then a request may wait on that replica, and a long download already under way may be cut off with a connection reset rather than carried on from another copy: on a load test, two of six 32 MiB downloads through a replica restart failed about 90 seconds in. Retry such a GET with a `Range` from the last byte received instead of starting over; a pooled connection to the restarted pod can also hang until the client's own timeout, so do not leave it unbounded.
 
 ### Usage and quota reporting
@@ -66,6 +66,7 @@ loki   d8-monitoring-loki   Ready   loki-s3-connection   True    30s
 | `S3_STS_ENDPOINT` | Where to exchange a ServiceAccount token for credentials. The same address as `S3_ENDPOINT`: one endpoint serves both the data and the credentials. The credentials endpoint's own address, `https://system-s3-sts.d8-system-s3.svc`, keeps working, and it is the one handed out while the data plane is being updated from a version that did not serve both. While no Garage replica is Ready the shared address refuses connections, and that one answers 503 with `Retry-After`. |
 | `S3_STS_AUDIENCE` | The `audience` to request for the ServiceAccount token the pod presents at `S3_STS_ENDPOINT` — always `system-s3-sts`. It goes into the pod spec, in the projected token volume (see below): Kubernetes cannot take it from a ConfigMap. The endpoint accepts only tokens issued for this audience, so the pod's default token is refused, and a token issued for it does not authenticate to the API server — if leaked, it can only be used to ask for the credentials its ServiceAccount is allowed anyway. |
 | `S3_STS_CA_CERT` | CA that signs `S3_STS_ENDPOINT`. It is the module's own, so nothing in the cluster trusts it by default. |
+| `S3_KEYS_GENERATION` | Changes when the keys issued so far have to be replaced without waiting for their `Expiration`. The value itself means nothing. See [Replacing keys before they expire](#replacing-keys-before-they-expire). |
 | `AWS_ROLE_ARN`, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | The same connection under the names the AWS SDKs read on their own: the bucket as `arn:deckhouse:system-s3:::systembucket/<namespace>/<name>`, the address of the credentials endpoint and of the S3 endpoint, which is one and the same, and the region. See [AWS SDKs without code](#aws-sdks-without-code). |
 
 **There are no credentials in it, and none anywhere else.** The module issues no
@@ -245,6 +246,50 @@ metadata:
 spec:
   maxTemporaryKeys: 500
 ```
+
+### Replacing keys before they expire
+
+After a switch to another StorageClass the keys issued by the old Garage cluster stop
+being good before their `Expiration`: they are not carried over to the new cluster, and
+a consumer with an old key gets 403 on reads and writes.
+
+The address, the bucket name and the RBAC grants do not change: a new key is all that
+is needed. A client does not get one by itself until the `Expiration` comes, which is
+up to 30 minutes: on a 403 aws-sdk-go-v2, aws-sdk-go v1, minio-go, boto3 and the AWS
+SDK for JavaScript v3 return the error and go on with the old key.
+
+During the switch itself writes are refused with a 403 and no write key is issued
+(`503` with `Retry-After`). A switch that does not fit into 30 minutes is put off and
+the module stays on the same cluster: the keys issued before the attempt have expired
+by then, and an SDK gets a new one by itself. Changing the StorageClass is a rare
+operation of the administrator: plan it for a time when the consumers can sit out a
+pause in writes.
+
+The module tells that the keys have to be replaced by changing `S3_KEYS_GENERATION` in
+the connection ConfigMap, normally within a minute of the switch. There are three ways
+to act on it:
+
+- **Restart the consumer automatically.** With the
+  [pod-reloader](/modules/pod-reloader/) module enabled, an annotation on the
+  Deployment, StatefulSet or DaemonSet is enough:
+
+  ```yaml
+  metadata:
+    annotations:
+      pod-reloader.deckhouse.io/configmap-reload: loki-s3-connection
+  ```
+
+  The consumer restarts on any change of this ConfigMap, a new CA or address included.
+  The pod-reloader module is on by default in the `Default` and `Managed` bundles and
+  off in `Minimal`.
+- **Drop the key in the application.** Mount the ConfigMap as a volume without
+  `subPath` and, when the file `S3_KEYS_GENERATION` changes, reset the cache of the
+  credentials provider: `Invalidate()` of `aws.CredentialsCache` in aws-sdk-go-v2,
+  `Expire()` of `credentials.Credentials` in minio-go and aws-sdk-go v1. The change is
+  not visible through `envFrom`: the environment is read when the container starts.
+- **Restart by hand:** `kubectl -n d8-monitoring rollout restart statefulset/loki`.
+
+If nothing is done, access comes back on its own when the SDK renews the key on time.
 
 ## Bucket names
 

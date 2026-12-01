@@ -207,8 +207,8 @@ func (d *Driver) migrationStart(
 	}
 	d.log.Info("starting a migration to a new Garage cluster",
 		"store", serving.Name, "reason", reason, "from", next.serving, "to", next.other)
-	return next, fmt.Sprintf("%s: migrating to a new Garage cluster, which the consumers do not see "+
-		"(the endpoint and their credentials do not change)", reason), nil
+	return next, fmt.Sprintf("%s: migrating to a new Garage cluster; the endpoint does not change, "+
+		"the keys issued before the switch stop working at it", reason), nil
 }
 
 // migrationProvision builds the incoming cluster and brings it up with the same
@@ -545,9 +545,10 @@ func (d *Driver) migrationCutover(
 		if !stopped {
 			return state, "the cutover timed out; stopping the final copier before allowing writes again", nil
 		}
-		// The switch is not going to happen this time round. Write access comes
-		// back on its own: the ordinary pass grants it on every SystemBucket as
-		// soon as the phase is no longer the cutover.
+		// The switch is not going to happen this time round. Keys with write access
+		// are issued again as soon as the phase is no longer the cutover. The ones
+		// the freeze took it from need nothing back: none is issued after the freeze,
+		// and cutoverDeadline is not shorter than a key lives (sts.MaxDuration).
 		state.phase = phaseCopying
 		state.frozenAt = time.Time{}
 		state.writeFence = ""
@@ -661,9 +662,9 @@ func (d *Driver) migrationCutover(
 	// the only keys a consumer ever holds live at most thirty minutes; the credentials
 	// endpoint minted, and the module does not keep their secret halves — the
 	// backend hands a secret back once and never again. A client holding one when
-	// the endpoint moves gets 403 on its next request. Its application must handle
-	// early invalidation and renew credentials; ordinary expiry-based SDK refresh
-	// alone does not guarantee recovery before that key's advertised expiry.
+	// the endpoint moves gets 403 on its next request. Expiry-based SDK refresh
+	// alone does not recover before that key's advertised expiry, so the connection
+	// ConfigMap tells the consumer to replace it (see keysGeneration).
 	//
 	// What does not change is the address and the right to ask: the Service keeps
 	// its name, and the RBAC grant that lets a ServiceAccount exchange its token

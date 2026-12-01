@@ -140,6 +140,10 @@ type StoreState struct {
 	// the address of both.
 	ServesSTS bool
 
+	// KeysGeneration changes whenever the keys issued so far stop being good
+	// before they expire, so a consumer can tell that it needs new ones.
+	KeysGeneration string
+
 	// Region is the S3 region the endpoint advertises.
 	Region string
 

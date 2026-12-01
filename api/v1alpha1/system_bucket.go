@@ -198,7 +198,9 @@ type SystemBucketStatus struct {
 	// the S3 connection parameters: `S3_ENDPOINT` (https),
 	// `S3_REGION`, `S3_BUCKET`, `S3_CA_CERT` (the CA that verifies
 	// the endpoint), and — for asking for credentials —
-	// `S3_STS_ENDPOINT`, `S3_STS_AUDIENCE`, `S3_STS_CA_CERT`.
+	// `S3_STS_ENDPOINT`, `S3_STS_AUDIENCE`, `S3_STS_CA_CERT`,
+	// `S3_KEYS_GENERATION` (changes when the keys issued so far have to be
+	// replaced before they expire).
 	//
 	// A ConfigMap and not a Secret: there is no key pair in it,
 	// because the module issues none. Credentials are minted per
@@ -360,6 +362,10 @@ const (
 	ConnectionKeySTSEndpoint = "S3_STS_ENDPOINT"
 	ConnectionKeySTSAudience = "S3_STS_AUDIENCE"
 	ConnectionKeySTSCACert   = "S3_STS_CA_CERT"
+
+	// ConnectionKeyKeysGeneration is a value that changes when the keys issued so
+	// far stopped being good before their expiration. It means nothing else.
+	ConnectionKeyKeysGeneration = "S3_KEYS_GENERATION" // gitleaks:allow
 )
 
 // The same connection, in the names the AWS SDKs read on their own.
