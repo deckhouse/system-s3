@@ -47,6 +47,7 @@ import (
 	"github.com/deckhouse/system-s3/images/controller/internal/controller"
 	"github.com/deckhouse/system-s3/images/controller/internal/migrator"
 	"github.com/deckhouse/system-s3/images/controller/internal/sts"
+	"github.com/deckhouse/system-s3/images/controller/internal/tlsclient"
 	"github.com/deckhouse/system-s3/images/controller/internal/tlsproxy"
 	"github.com/deckhouse/system-s3/images/controller/pkg/config"
 	"github.com/deckhouse/system-s3/images/controller/pkg/kubutils"
@@ -241,6 +242,7 @@ func main() {
 	driver := garage.New(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetConfig(), baseLog,
 		cfgParams.ControllerNamespace, cfgParams.GarageImage, cfgParams.ControllerImage, cfgParams.ClusterDomain).
 		WithTLS(cfgParams.GarageTLSSecret, cfgParams.GarageTLSCAFile).
+		WithSTS(cfgParams.STSEndpoint).
 		WithPlacement(garage.Placement{
 			NodeSelector: cfgParams.DataPlaneNodeSelector,
 			Tolerations:  cfgParams.DataPlaneTolerations,
@@ -330,6 +332,11 @@ func runTerminator(ctx context.Context, log logger.Logger) {
 		}
 		go buckets.Run(ctx, log)
 	}
+	stsBackend, err := tlsproxy.ParseSTSBackend(os.Getenv(tlsproxy.EnvSTSBackend))
+	if err != nil {
+		log.Error("the TLS terminator cannot start", logger.Err(err))
+		os.Exit(1)
+	}
 	p := &tlsproxy.Proxy{
 		Routes:        routes,
 		CertFile:      os.Getenv(tlsproxy.EnvCertFile),
@@ -338,6 +345,8 @@ func runTerminator(ctx context.Context, log logger.Logger) {
 		S3Listen:      tlsproxy.S3ListenFromEnv(os.Getenv),
 		S3RootDomain:  os.Getenv(tlsproxy.EnvS3RootDomain),
 		Buckets:       buckets,
+		STSBackend:    stsBackend,
+		STSCA:         tlsclient.NewCA(os.Getenv(tlsproxy.EnvSTSCAFile)),
 		Metrics:       metrics,
 		MetricsListen: os.Getenv(tlsproxy.EnvMetricsListen),
 		MetricsToken:  os.Getenv(tlsproxy.EnvMetricsToken),

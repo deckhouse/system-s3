@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -281,6 +282,45 @@ func TestReadinessGoesThroughTheTerminator(t *testing.T) {
 	ref := env[tlsproxy.EnvAdminToken].ValueFrom
 	if ref == nil || ref.SecretKeyRef == nil || ref.SecretKeyRef.Name != "system-garage" || ref.SecretKeyRef.Key != secretKeyAdmin {
 		t.Errorf("%s = %+v, want the admin token of the pod's own cluster", tlsproxy.EnvAdminToken, ref)
+	}
+}
+
+func TestTheEndpointServesSTSOnlyOnceEveryReplicaDoes(t *testing.T) {
+	const ns, sts = "d8-system-s3", "https://system-s3-sts.d8-system-s3.svc"
+	ctx := context.Background()
+	store := systemStore()
+	replica := func(ordinal int, endpoint string) *corev1.Pod {
+		set := buildStatefulSet(store, ns, "garage:v1", "hash", testVolumeSize)
+		withTLSTerminator(set, "controller:v1", "garage-tls", secretName(store), bucketOwnersName(store))
+		withSTSBackend(set, endpoint)
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: fmt.Sprintf("system-garage-%d", ordinal), Labels: set.Spec.Template.Labels},
+			Spec:       set.Spec.Template.Spec,
+		}
+	}
+	copier := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "system-garage-copy", Labels: commonLabels(store)}}
+
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		pods     []client.Object
+		want     bool
+	}{
+		{"no replicas", sts, []client.Object{copier}, false},
+		{"half rolled out", sts, []client.Object{replica(0, ""), replica(1, sts)}, false},
+		{"rolled out", sts, []client.Object{replica(0, sts), replica(1, sts), copier}, true},
+		{"no credentials endpoint", "", []client.Object{replica(0, sts)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(coreScheme(t)).WithObjects(tc.pods...).Build()
+			got, err := testDriver(t, c, ns).WithSTS(tc.endpoint).servesSTS(ctx, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("servesSTS=%v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

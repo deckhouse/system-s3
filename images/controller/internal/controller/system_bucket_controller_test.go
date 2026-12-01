@@ -444,6 +444,52 @@ func TestTheConnectionSpeaksTheSDKsNames(t *testing.T) {
 	}
 }
 
+func TestTheConnectionHandsOutOneEndpointOnceTheReplicasServeIt(t *testing.T) {
+	const ns, name, sts = "d8-monitoring", "loki", "https://system-s3-sts.d8-system-s3.svc"
+	tlsSecret := func(n, ca string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "d8-system-s3", Name: n},
+			Data:       map[string][]byte{"ca.crt": []byte(ca)},
+		}
+	}
+	for _, tc := range []struct {
+		name                   string
+		configured             string
+		serves                 bool
+		wantEndpoint, wantSTSC string
+	}{
+		{"not yet", sts, false, sts, "sts-ca"},
+		{"served", sts, true, "http://system-garage:3900", "garage-ca"},
+		{"no credentials endpoint", "", true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, c := newReconciler(t, &fakeDriver{}, platformNS(ns), bucketFor(ns, name),
+				tlsSecret("garage-tls", "garage-ca"), tlsSecret("webhooks-https-certs", "sts-ca"))
+			r.Cfg.ControllerNamespace = "d8-system-s3"
+			r.Cfg.GarageTLSSecret = "garage-tls"
+			r.Cfg.STSCertSecret = "webhooks-https-certs"
+			r.Cfg.STSEndpoint = tc.configured
+			r.Store.(*fakeConverger).state.ServesSTS = tc.serves
+			ctx := context.Background()
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: name}}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			cm := &corev1.ConfigMap{}
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: connectionConfigMapName(bucketFor(ns, name))}, cm); err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			for _, k := range []string{v1alpha1.ConnectionKeySTSEndpoint, v1alpha1.ConnectionKeyAWSEndpointSTS} {
+				if got := cm.Data[k]; got != tc.wantEndpoint {
+					t.Errorf("%s=%q, want %q", k, got, tc.wantEndpoint)
+				}
+			}
+			if got := cm.Data[v1alpha1.ConnectionKeySTSCACert]; got != tc.wantSTSC {
+				t.Errorf("%s=%q, want %q", v1alpha1.ConnectionKeySTSCACert, got, tc.wantSTSC)
+			}
+		})
+	}
+}
+
 // TestTheConnectionKeepsItsCAWhileTheSecretIsAway: a pass that cannot read the
 // certificate Secret — deleted and not yet re-created by the hook that re-issues
 // it — must not strip the CA out of every consumer's connection ConfigMap.

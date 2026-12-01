@@ -17,9 +17,11 @@ limitations under the License.
 package garage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -198,6 +200,56 @@ func withTLSTerminator(sts *appsv1.StatefulSet, image, secretName, adminSecret, 
 	spec := &sts.Spec.Template.Spec
 	spec.Containers = append(spec.Containers, terminatorSidecar(image, adminSecret))
 	spec.Volumes = append(spec.Volumes, tlsSecretVolume(secretName), bucketsConfigMapVolume(bucketsConfigMap))
+}
+
+// WithSTS tells the driver the credentials endpoint the terminators pass
+// credentials requests to.
+func (d *Driver) WithSTS(endpoint string) *Driver {
+	d.stsEndpoint = endpoint
+	return d
+}
+
+func withSTSBackend(sts *appsv1.StatefulSet, endpoint string) {
+	if endpoint == "" {
+		return
+	}
+	containers := sts.Spec.Template.Spec.Containers
+	for i := range containers {
+		if containers[i].Name == terminatorContainer {
+			containers[i].Env = append(containers[i].Env,
+				corev1.EnvVar{Name: tlsproxy.EnvSTSBackend, Value: endpoint},
+				corev1.EnvVar{Name: tlsproxy.EnvSTSCAFile, Value: tlsMountPath + "/ca.crt"},
+			)
+		}
+	}
+}
+
+// servesSTS reports whether every pod of the plane passes credentials requests
+// on. The pods and not the template: while an update rolls through the replicas
+// the endpoint is served by both, and an old one answers with an S3 error.
+func (d *Driver) servesSTS(ctx context.Context, store *backend.Store) (bool, error) {
+	if d.stsEndpoint == "" {
+		return false, nil
+	}
+	pods, err := d.planePods(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	replicas := 0
+	for i := range pods {
+		for _, c := range pods[i].Spec.Containers {
+			if c.Name != terminatorContainer {
+				continue
+			}
+			replicas++
+			if !slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+				return e.Name == tlsproxy.EnvSTSBackend && e.Value != ""
+			}) {
+				return false, nil
+			}
+		}
+	}
+	return replicas > 0, nil
 }
 
 // bucketsConfigMapVolume is the bucket-owner record as a pod volume.

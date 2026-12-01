@@ -62,11 +62,11 @@ loki   d8-monitoring-loki   Ready   loki-s3-connection   True    30s
 | `S3_ENDPOINT` | In-cluster endpoint of the system storage, `https://`. |
 | `S3_REGION` | Region the endpoint advertises (`garage`). |
 | `S3_BUCKET` | Effective bucket name. |
-| `S3_CA_CERT` | CA that signs the S3 endpoint. The module's own, like `S3_STS_CA_CERT` (today it is the same CA), so nothing in the cluster trusts it by default. |
-| `S3_STS_ENDPOINT` | Where to exchange a ServiceAccount token for credentials. |
+| `S3_CA_CERT` | CA that signs the S3 endpoint. The module's own, like `S3_STS_CA_CERT` (it is the same CA), so nothing in the cluster trusts it by default. |
+| `S3_STS_ENDPOINT` | Where to exchange a ServiceAccount token for credentials. The same address as `S3_ENDPOINT`: one endpoint serves both the data and the credentials. The credentials endpoint's own address, `https://system-s3-sts.d8-system-s3.svc`, keeps working, and it is the one handed out while the data plane is being updated from a version that did not serve both. While no Garage replica is Ready the shared address refuses connections, and that one answers 503 with `Retry-After`. |
 | `S3_STS_AUDIENCE` | The `audience` to request for the ServiceAccount token the pod presents at `S3_STS_ENDPOINT` — always `system-s3-sts`. It goes into the pod spec, in the projected token volume (see below): Kubernetes cannot take it from a ConfigMap. The endpoint accepts only tokens issued for this audience, so the pod's default token is refused, and a token issued for it does not authenticate to the API server — if leaked, it can only be used to ask for the credentials its ServiceAccount is allowed anyway. |
-| `S3_STS_CA_CERT` | CA that signs the credentials endpoint. It is the module's own, so nothing in the cluster trusts it by default. |
-| `AWS_ROLE_ARN`, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | The same connection under the names the AWS SDKs read on their own: the bucket as `arn:deckhouse:system-s3:::systembucket/<namespace>/<name>`, the credentials endpoint, the S3 endpoint and the region. See [AWS SDKs without code](#aws-sdks-without-code). |
+| `S3_STS_CA_CERT` | CA that signs `S3_STS_ENDPOINT`. It is the module's own, so nothing in the cluster trusts it by default. |
+| `AWS_ROLE_ARN`, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | The same connection under the names the AWS SDKs read on their own: the bucket as `arn:deckhouse:system-s3:::systembucket/<namespace>/<name>`, the address of the credentials endpoint and of the S3 endpoint, which is one and the same, and the region. See [AWS SDKs without code](#aws-sdks-without-code). |
 
 **There are no credentials in it, and none anywhere else.** The module issues no
 long-lived key for a bucket — not for its owner either. Every consumer, including
@@ -170,7 +170,10 @@ only the two paths that belong to its pod:
 ```
 
 with the same `s3-token` and `s3-ca` volumes as above. `aws s3 cp` then works
-without `--endpoint-url` and without keys in the environment. The four `AWS_*`
+without `--endpoint-url` and without keys in the environment. Both
+`AWS_ENDPOINT_URL_STS` and `AWS_ENDPOINT_URL_S3` have to be set although they hold
+one address: aws-sdk-go-v2 does not use the common `AWS_ENDPOINT_URL` when it asks
+for credentials. The four `AWS_*`
 keys are in the ConfigMap only while the module serves the credentials endpoint.
 
 **Being allowed to ask is an RBAC grant**, and the component that created the

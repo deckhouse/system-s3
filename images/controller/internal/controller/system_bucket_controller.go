@@ -475,10 +475,10 @@ func (r *SystemBucketReconciler) ensureConnectionConfigMap(
 		// the CA to verify the endpoint with (the module's own, so nothing trusts
 		// it by default). Added only while the module actually serves the endpoint,
 		// so this never advertises something that does not answer.
-		if endpoint := r.stsEndpoint(); endpoint != "" {
+		if endpoint := r.stsEndpoint(state); endpoint != "" {
 			cm.Data[v1alpha1.ConnectionKeySTSEndpoint] = endpoint
 			cm.Data[v1alpha1.ConnectionKeySTSAudience] = sts.TokenAudience
-			setCA(cm.Data, previous, v1alpha1.ConnectionKeySTSCACert, r.stsCA(ctx))
+			setCA(cm.Data, previous, v1alpha1.ConnectionKeySTSCACert, r.stsCA(ctx, state))
 			// The same, for the SDKs' own web identity flow (see
 			// ConnectionKeyAWSRoleARN).
 			cm.Data[v1alpha1.ConnectionKeyAWSRoleARN] = v1alpha1.RoleARNPrefix + bucket.Namespace + "/" + bucket.Name
@@ -520,9 +520,15 @@ func setCA(data, previous map[string]string, key string, ca []byte) {
 // every test that exercises one method of this reconciler would otherwise have to
 // construct a whole config to avoid a nil dereference, and one of them did not,
 // which is how this was found.
-func (r *SystemBucketReconciler) stsEndpoint() string {
+//
+// It is the S3 endpoint itself once every replica passes credentials requests
+// on, and the endpoint's own Service until then.
+func (r *SystemBucketReconciler) stsEndpoint(state *backend.StoreState) string {
 	if r.Cfg == nil {
 		return ""
+	}
+	if r.Cfg.STSEndpoint != "" && state.ServesSTS {
+		return state.Endpoint
 	}
 	return r.Cfg.STSEndpoint
 }
@@ -552,7 +558,10 @@ func (r *SystemBucketReconciler) secretCA(ctx context.Context, name, what string
 	return secret.Data["ca.crt"]
 }
 
-func (r *SystemBucketReconciler) stsCA(ctx context.Context) []byte {
+func (r *SystemBucketReconciler) stsCA(ctx context.Context, state *backend.StoreState) []byte {
+	if state.ServesSTS {
+		return r.garageCA(ctx)
+	}
 	if r.Cfg == nil || r.Cfg.STSCertSecret == "" {
 		return nil
 	}

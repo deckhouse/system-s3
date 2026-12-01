@@ -47,6 +47,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/system-s3/images/controller/internal/servingcert"
+	"github.com/deckhouse/system-s3/images/controller/internal/tlsclient"
 )
 
 // Command is the argument that starts the controller binary as the terminator.
@@ -73,7 +75,8 @@ const (
 	// is served as HTTP; empty means every route is a TCP copy.
 	EnvS3Listen = "TLS_S3_LISTEN"
 	// EnvS3HTTP set to "false" serves the S3 route as a TCP copy, the way it was
-	// served before the terminator read requests: no per-bucket metrics, and
+	// served before the terminator read requests: no per-bucket metrics, no
+	// credentials requests (EnvSTSBackend), and
 	// nothing between the client and Garage that could be suspected of changing
 	// a request. Anything else, including unset, is the HTTP proxy.
 	EnvS3HTTP = "TLS_S3_HTTP"
@@ -146,6 +149,11 @@ type Proxy struct {
 	S3Listen     string
 	S3RootDomain string
 	Buckets      *Buckets
+
+	// STSBackend, when set, is where the S3 route passes credentials requests,
+	// verified with STSCA (see EnvSTSBackend).
+	STSBackend *url.URL
+	STSCA      *tlsclient.CA
 
 	Metrics       *Metrics
 	MetricsListen string

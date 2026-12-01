@@ -135,6 +135,11 @@ type StoreState struct {
 	// Endpoint is the in-cluster S3 endpoint URL, once known.
 	Endpoint string
 
+	// ServesSTS is true while every replica behind Endpoint passes credentials
+	// requests on to the credentials endpoint, so Endpoint can be handed out as
+	// the address of both.
+	ServesSTS bool
+
 	// Region is the S3 region the endpoint advertises.
 	Region string
 

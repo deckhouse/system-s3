@@ -102,6 +102,10 @@ type Driver struct {
 	tlsSecret string
 	garageCA  *tlsclient.CA
 
+	// stsEndpoint is the credentials endpoint the terminators pass credentials
+	// requests to (see WithSTS).
+	stsEndpoint string
+
 	// placement is where the data plane may run (see placement.go and
 	// WithPlacement). The chart renders it; the zero value is any untainted node.
 	placement Placement
@@ -329,6 +333,9 @@ func (d *Driver) EnsureStore(ctx context.Context, store *backend.Store) (state b
 
 	state.Endpoint = s3Endpoint(store, d.namespace, d.clusterDomain)
 	state.Region = "garage"
+	if state.ServesSTS, err = d.servesSTS(ctx, store); err != nil {
+		return state, fmt.Errorf("find out whether the endpoint serves credentials requests: %w", err)
+	}
 	if migration.phase == phaseCutover && (migration.writeFence == writeFenceStopping ||
 		(!migration.frozenAt.IsZero() && time.Since(migration.frozenAt) > cutoverDeadline)) {
 		stage = backend.MigrationReady
@@ -737,6 +744,7 @@ func (d *Driver) ensureWorkload(ctx context.Context, store *backend.Store, cfgHa
 	sts := buildStatefulSet(store, d.namespace, d.image, cfgHash, volumeSize)
 	withPlacement(sts, d.placement)
 	withTLSTerminator(sts, d.copierImage, d.tlsSecret, secretName(store), bucketOwnersName(store))
+	withSTSBackend(sts, d.stsEndpoint)
 	if err := d.apply(ctx, sts); err != nil {
 		return false, "", fmt.Errorf("ensure statefulset: %w", err)
 	}

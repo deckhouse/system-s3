@@ -110,6 +110,7 @@ func (p *Proxy) startS3(backend string, addr net.Addr, lm *listenerMetrics) *s3S
 			ErrorHandler:  p.s3Error,
 			ErrorLog:      errLog,
 		},
+		sts:        p.stsProxy(errLog),
 		rootDomain: p.S3RootDomain,
 		buckets:    p.Buckets,
 		metrics:    p.Metrics,
@@ -210,15 +211,21 @@ func clientGone(r *http.Request) bool {
 	return ok && b.failed.Load()
 }
 
-// s3Handler counts each request against its bucket and passes it to Garage.
+// s3Handler counts each request against its bucket and passes it to Garage. A
+// credentials request goes to sts instead, and is counted there.
 type s3Handler struct {
 	proxy      *httputil.ReverseProxy
+	sts        http.Handler
 	rootDomain string
 	buckets    *Buckets
 	metrics    *Metrics
 }
 
 func (h *s3Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.sts != nil && isSTSRequest(r, h.rootDomain) {
+		h.sts.ServeHTTP(w, r)
+		return
+	}
 	bucket, namespace, name := h.buckets.Labels(bucketOf(r, h.rootDomain))
 	bm := h.metrics.bucket(bucket, namespace, name)
 	if r.Body != nil {
@@ -243,17 +250,26 @@ func (h *s3Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // otherwise from the first segment of the path (path-style). It is "" for a
 // request that names no bucket, such as ListBuckets on "/".
 func bucketOf(r *http.Request, rootDomain string) string {
-	if rootDomain != "" {
-		host := strings.ToLower(r.Host)
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if b, ok := strings.CutSuffix(host, strings.ToLower(rootDomain)); ok && b != "" {
-			return b
-		}
+	if b := hostBucket(r, rootDomain); b != "" {
+		return b
 	}
 	bucket, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	return bucket
+}
+
+func hostBucket(r *http.Request, rootDomain string) string {
+	if rootDomain == "" {
+		return ""
+	}
+	host := strings.ToLower(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	b, ok := strings.CutSuffix(host, strings.ToLower(rootDomain))
+	if !ok {
+		return ""
+	}
+	return b
 }
 
 // methodLabel bounds the method label to the methods S3 uses: the method is
