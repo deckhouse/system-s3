@@ -21,13 +21,14 @@
 module system-s3-codegen-tools
 
 go 1.27.4
+
 tool (
 	github.com/deckhouse/deckhouse/pkg/crd-enricher/cmd/crd-enricher
 	sigs.k8s.io/controller-tools/cmd/controller-gen
 )
 
 require (
-	github.com/deckhouse/deckhouse/pkg/crd-enricher v0.0.3-0.20261021060718-1b552a2a1642 // indirect
+	github.com/deckhouse/deckhouse/pkg/crd-enricher v0.0.3-0.20261128060633-c8b5143faf8b // indirect
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.7.0 // indirect
 	github.com/go-logr/logr v1.4.2 // indirect

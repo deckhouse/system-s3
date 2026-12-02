@@ -1,11 +1,12 @@
 module github.com/deckhouse/system-s3/hooks/go
 
 go 1.27.4
+
 require (
 	github.com/deckhouse/sds-common-lib v0.9.0
 	github.com/deckhouse/deckhouse/pkg/log v0.2.0
 	github.com/deckhouse/module-sdk v0.13.1
-	github.com/google/cel-go v0.29.0
+	github.com/google/cel-go v0.30.0
 	github.com/itchyny/gojq v0.12.19
 	github.com/tidwall/gjson v1.19.0
 	gopkg.in/yaml.v3 v3.0.1
