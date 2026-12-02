@@ -85,32 +85,34 @@ func (d *Driver) grantBucketKey(ctx context.Context, store *backend.Store, svc *
 	return nil
 }
 
-func (d *Driver) writeGrantsDrained(ctx context.Context, store *backend.Store, svc *adminClient) (bool, error) {
+// pendingWriteGrants reads the keys that have a ticket.
+func (d *Driver) pendingWriteGrants(ctx context.Context, store *backend.Store) (map[string]struct{}, error) {
 	cm := &corev1.ConfigMap{}
 	if err := d.apiReader.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: migrationStateName(store)}, cm); err != nil {
-		return false, err
+		return nil, err
 	}
-	var pending []string
+	pending := map[string]struct{}{}
 	for name := range cm.Data {
-		if strings.HasPrefix(name, pendingWriteGrantPrefix) {
-			pending = append(pending, strings.TrimPrefix(name, pendingWriteGrantPrefix))
+		if key, ok := strings.CutPrefix(name, pendingWriteGrantPrefix); ok {
+			pending[key] = struct{}{}
 		}
 	}
-	if len(pending) == 0 {
-		return true, nil
-	}
-	keys, err := svc.listKeys(ctx)
+	return pending, nil
+}
+
+func (d *Driver) writeGrantsDrained(ctx context.Context, store *backend.Store, svc *adminClient) (bool, error) {
+	pending, err := d.pendingWriteGrants(ctx, store)
 	if err != nil {
 		return false, err
 	}
-	expired := map[string]bool{}
-	for _, key := range keys {
-		expired[key.ID] = key.Expired
-	}
-	for _, key := range pending {
-		// Absence in a list is not proof of expiration: metadata may not have
-		// propagated to the node answering this request yet.
-		if !expired[key] {
+	for key := range pending {
+		// A key that is not found is not proof of expiration: metadata may not
+		// have propagated to the node answering this request yet.
+		expired, err := svc.keyExpired(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if !expired {
 			return false, nil
 		}
 		if err := d.completeWriteGrant(ctx, store, key); err != nil {

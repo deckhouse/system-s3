@@ -1,0 +1,49 @@
+--- a/src/api/admin/api_server.rs
++++ b/src/api/admin/api_server.rs
+@@ -1,5 +1,6 @@
+ use std::borrow::Cow;
+-use std::sync::Arc;
++use std::collections::HashSet;
++use std::sync::{Arc, LazyLock, Mutex};
+ 
+ use http::header::{HeaderValue, ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION};
+ use hyper::{body::Incoming as IncomingBody, Request, Response};
+@@ -15,7 +16,7 @@ use garage_model::garage::Garage;
+ use garage_rpc::{Endpoint as RpcEndpoint, *};
+ use garage_table::EmptyKey;
+ use garage_util::background::BackgroundRunner;
+-use garage_util::data::Uuid;
++use garage_util::data::{blake2sum, Hash, Uuid};
+ use garage_util::error::Error as GarageError;
+ use garage_util::socket_address::UnixOrTCPSocketAddress;
+ use garage_util::time::now_msec;
+@@ -260,6 +261,8 @@ fn parse_authorization(auth_header: &hyper::http::HeaderValue) -> Result<&str, E
+ 	Ok(token)
+ }
+ 
++static VERIFIED_TOKENS: LazyLock<Mutex<HashSet<Hash>>> = LazyLock::new(Default::default);
++
+ fn verify_authorization(
+ 	garage: &Garage,
+ 	global_token_hash: Option<&str>,
+@@ -295,6 +298,11 @@ fn verify_authorization(
+ 			.to_string()
+ 	};
+ 
++	let fingerprint = blake2sum(format!("{}\n{}", token_hash_string, token).as_bytes());
++	if VERIFIED_TOKENS.lock().unwrap().contains(&fingerprint) {
++		return Ok(());
++	}
++
+ 	let token_hash =
+ 		PasswordHash::new(&token_hash_string).ok_or_internal_error("Could not parse token hash")?;
+ 
+@@ -302,6 +310,8 @@ fn verify_authorization(
+ 		.verify_password(token.as_bytes(), &token_hash)
+ 		.map_err(|_| Error::forbidden(invalid_msg))?;
+ 
++	VERIFIED_TOKENS.lock().unwrap().insert(fingerprint);
++
+ 	Ok(())
+ }
+ 

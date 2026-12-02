@@ -1,0 +1,37 @@
+--- a/src/model/helper/locked.rs
++++ b/src/model/helper/locked.rs
+@@ -401,7 +401,9 @@ impl<'a> LockedHelper<'a> {
+ 
+ 	/// Sets permissions for a key on a bucket.
+ 	/// This function fails if:
+-	/// - bucket or key cannot be found at all (its ok if they are in deleted state)
++	/// - bucket cannot be found at all (its ok if it is in deleted state)
++	/// - key cannot be found at all and we are trying to set permissions other
++	///   than "deny all" (a deleted key may have been garbage-collected)
+ 	/// - bucket or key is in deleted state and we are trying to set
+ 	///   permissions other than "deny all"
+ 	pub async fn set_bucket_key_permissions(
+@@ -411,7 +413,10 @@ impl<'a> LockedHelper<'a> {
+ 		mut perm: BucketKeyPerm,
+ 	) -> Result<(), Error> {
+ 		let mut bucket = self.bucket().get_internal_bucket(bucket_id).await?;
+-		let mut key = self.key().get_internal_key(key_id).await?;
++		let mut key = match self.0.key_table.get(&EmptyKey, key_id).await? {
++			None if !perm.is_any() => Key::delete(key_id.clone()),
++			key => key.ok_or_message(format!("Key {} does not exist", key_id))?,
++		};
+ 
+ 		if let Some(bstate) = bucket.state.as_option() {
+ 			if let Some(kp) = bstate.authorized_keys.get(key_id) {
+--- a/src/model/key_table.rs
++++ b/src/model/key_table.rs
+@@ -244,6 +244,9 @@ impl Entry<EmptyKey, String> for Key {
+ 	fn sort_key(&self) -> &String {
+ 		&self.key_id
+ 	}
++	fn is_tombstone(&self) -> bool {
++		self.is_deleted()
++	}
+ }
+ 
+ impl Crdt for Key {

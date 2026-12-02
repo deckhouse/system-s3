@@ -1,0 +1,95 @@
+--- a/src/api/admin/api.rs
++++ b/src/api/admin/api.rs
+@@ -688,8 +688,16 @@ pub struct ClusterLayoutSkipDeadNodesResponse {
+ 
+ // ---- ListKeys ----
+ 
+-#[derive(Debug, Clone, Serialize, Deserialize)]
+-pub struct ListKeysRequest;
++#[derive(Debug, Clone, Serialize, Deserialize, Default, IntoParams)]
++#[into_params(parameter_in = Query)]
++pub struct ListKeysRequest {
++	/// Key ID of the first key to return
++	#[serde(default)]
++	pub offset: Option<String>,
++	/// Maximum number of keys to return in a single call
++	#[serde(default)]
++	pub limit: Option<usize>,
++}
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+ pub struct ListKeysResponse(pub Vec<ListKeysResponseItem>);
+--- a/src/api/admin/key.rs
++++ b/src/api/admin/key.rs
+@@ -24,9 +24,9 @@ impl RequestHandler for ListKeysRequest {
+ 			.key_table
+ 			.get_range(
+ 				&EmptyKey,
+-				None,
++				self.offset,
+ 				Some(KeyFilter::Deleted(DeletedFilter::NotDeleted)),
+-				10000,
++				self.limit.unwrap_or(10000),
+ 				EnumerationOrder::Forward,
+ 			)
+ 			.await?
+--- a/src/api/admin/openapi.rs
++++ b/src/api/admin/openapi.rs
+@@ -364,6 +364,7 @@ fn ClusterLayoutSkipDeadNodes() {}
+     path = "/v2/ListKeys",
+     tag = "Access key",
+     description = "Returns all API access keys in the cluster.",
++    params(ListKeysRequest),
+ 	responses(
+             (status = 200, description = "Returns the key identifier (aka `AWS_ACCESS_KEY_ID`) and its associated, human friendly, name if any (otherwise return an empty string)", body = ListKeysResponse),
+             (status = 500, description = "Internal server error")
+--- a/src/api/admin/router_v2.rs
++++ b/src/api/admin/router_v2.rs
+@@ -55,7 +55,7 @@ impl AdminApiRequest {
+ 			POST CreateKey (body),
+ 			POST ImportKey (body),
+ 			POST DeleteKey (query::id),
+-			GET ListKeys (),
++			GET ListKeys (query_opt::offset, opt_parse::limit),
+ 			// Bucket endpoints
+ 			GET GetBucketInfo (query_opt::id, query_opt::global_alias, query_opt::search),
+ 			GET ListBuckets (),
+@@ -129,7 +129,7 @@ impl AdminApiRequest {
+ 			)),
+ 
+ 			// Keys
+-			Endpoint::ListKeys => Ok(AdminApiRequest::ListKeys(ListKeysRequest)),
++			Endpoint::ListKeys => Ok(AdminApiRequest::ListKeys(ListKeysRequest::default())),
+ 			Endpoint::GetKeyInfo {
+ 				id,
+ 				search,
+@@ -271,6 +271,8 @@ generateQueryParameters! {
+ 		"accessKeyId" => access_key_id,
+ 		"showSecretKey" => show_secret_key,
+ 		"bucketId" => bucket_id,
+-		"key" => key
++		"key" => key,
++		"offset" => offset,
++		"limit" => limit
+ 	]
+ }
+--- a/src/garage/cli/remote/key.rs
++++ b/src/garage/cli/remote/key.rs
+@@ -28,7 +28,7 @@ impl Cli {
+ 	}
+ 
+ 	pub async fn cmd_list_keys(&self) -> Result<(), Error> {
+-		let mut keys = self.api_request(ListKeysRequest).await?;
++		let mut keys = self.api_request(ListKeysRequest::default()).await?;
+ 
+ 		keys.0.sort_by_key(|x| x.created);
+ 
+@@ -243,7 +243,7 @@ impl Cli {
+ 	}
+ 
+ 	pub async fn cmd_delete_expired_keys(&self, yes: bool) -> Result<(), Error> {
+-		let mut list = self.api_request(ListKeysRequest).await?.0;
++		let mut list = self.api_request(ListKeysRequest::default()).await?.0;
+ 
+ 		list.retain(|key| key.expired);
+ 

@@ -96,3 +96,58 @@ func TestUploadSweepNeitherBlocksNorOverlaps(t *testing.T) {
 		t.Fatalf("an upload sweep started an hour after the last: %d", got)
 	}
 }
+
+// slowKeysDriver holds every sweep of the expired keys until the test releases it.
+type slowKeysDriver struct {
+	countingDriver
+	sweeps  atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *slowKeysDriver) SweepExpiredTemporaryAccess(context.Context, *backend.Store) (int, error) {
+	d.sweeps.Add(1)
+	d.entered <- struct{}{}
+	<-d.release
+	return 0, nil
+}
+
+func TestKeySweepNeitherBlocksNorOverlaps(t *testing.T) {
+	drv := &slowKeysDriver{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	m := &StoreManager{
+		driver: drv,
+		store:  &backend.Store{Name: backend.StoreName},
+		log:    testLogger(t),
+		now:    func() time.Time { return now },
+	}
+
+	returned := make(chan struct{})
+	go func() {
+		m.sweep(context.Background())
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sweep waited for the expired keys")
+	}
+	<-drv.entered
+
+	now = now.Add(sweepInterval + time.Minute)
+	m.sweep(context.Background())
+	if got := drv.sweeps.Load(); got != 1 {
+		t.Fatalf("a second key sweep started while the first ran: %d", got)
+	}
+
+	close(drv.release)
+	for m.keySweeping.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	now = now.Add(sweepInterval)
+	m.sweep(context.Background())
+	<-drv.entered
+	if got := drv.sweeps.Load(); got != 2 {
+		t.Fatalf("no key sweep once the previous one finished: %d", got)
+	}
+}

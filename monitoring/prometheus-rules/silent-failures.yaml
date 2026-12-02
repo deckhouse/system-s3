@@ -147,9 +147,8 @@
       # own spec.maxTemporaryKeys, and a client spread over several buckets never does.
       #
       # 5000 is twenty-five buckets at the default of 200, or two buckets at the
-      # maximum of 2000 and more. Garage's key listing stops at 10000 records, and
-      # the expired keys the ten-minute sweep has not removed yet are in it too:
-      # past that the sweep and the per-bucket limit stop seeing every key.
+      # maximum of 2000 and more. Issuing a key lists all of them, expired ones the
+      # ten-minute sweep has not removed yet included.
       expr: |
         label_replace(
           count(system_s3_temporary_key_expiration_seconds) > 5000,
@@ -178,8 +177,8 @@
           lifetime (15 to 30 minutes). Fix the client named by `subject`; the keys it already
           holds expire on their own.
 
-          Keep the total below 5000 if every client really needs its keys: Garage lists at most 10000
-          keys, expired ones not removed yet included, and past that the module no longer sees all of them.
+          Keep the total below 5000 if every client really needs its keys: issuing a key lists all the
+          keys there are, expired ones not removed yet included, and gets slower with their number.
 
     - alert: D8SystemS3CertificateExpiring
       # The hooks issue these certificates for ten years and renew them six months

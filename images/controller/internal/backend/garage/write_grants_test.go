@@ -51,8 +51,8 @@ func TestWriteGrantSurvivesPhaseChangeAndControllerRestart(t *testing.T) {
 			case <-ctx.Done():
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{})
-		case "/v2/ListKeys":
-			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "GK1", "expired": false}})
+		case "/v2/GetKeyInfo":
+			_ = json.NewEncoder(w).Encode(map[string]any{"accessKeyId": "GK1", "expired": false})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -156,7 +156,7 @@ func TestMissingKeyDoesNotReleasePendingGrant(t *testing.T) {
 	if err := d.saveMigrationState(ctx, store, state); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode([]keyListItem{}) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	defer srv.Close()
 	drained, err := d.writeGrantsDrained(ctx, store, newAdminClient(srv.URL, "token"))
 	if err != nil || drained {
@@ -200,8 +200,8 @@ func TestAmbiguousGrantKeepsTicketUntilBackendExpiry(t *testing.T) {
 			d := testDriver(t, c, "d8-system-s3")
 			store := planeOf(systemStore(), 1, false, localSC)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v2/ListKeys" {
-					_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "GK1", "expired": expired}})
+				if r.URL.Path == "/v2/GetKeyInfo" && r.URL.Query().Get("id") == "GK1" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"accessKeyId": "GK1", "expired": expired})
 					return
 				}
 				w.WriteHeader(http.StatusInternalServerError)

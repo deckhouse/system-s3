@@ -26,6 +26,8 @@ import (
 	"strings"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/system-s3/images/controller/internal/backend"
 )
@@ -216,10 +218,20 @@ func (d *Driver) SweepExpiredTemporaryAccess(ctx context.Context, store *backend
 	if err != nil || !ready {
 		return 0, err
 	}
+	return d.sweepExpiredKeys(ctx, svc, store)
+}
 
+func (d *Driver) sweepExpiredKeys(ctx context.Context, svc *adminClient, store *backend.Store) (int, error) {
 	keys, err := svc.listKeys(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list access keys: %w", err)
+	}
+
+	// Read after the list: a key is registered before it can expire, so the ticket
+	// of every expired key listed is among these.
+	pending, err := d.pendingWriteGrants(ctx, store)
+	if client.IgnoreNotFound(err) != nil {
+		return 0, fmt.Errorf("read the pending write grants: %w", err)
 	}
 
 	swept := 0
@@ -230,8 +242,10 @@ func (d *Driver) SweepExpiredTemporaryAccess(ctx context.Context, store *backend
 		// Clear an expired ticket before deleting the backend record that proves
 		// expiration. This is safe even if registration races this sweep: allow
 		// cannot turn an expired key into a live one.
-		if err := d.completeWriteGrant(ctx, store, k.ID); err != nil {
-			return swept, fmt.Errorf("acknowledge expired write grant: %w", err)
+		if _, ok := pending[k.ID]; ok {
+			if err := d.completeWriteGrant(ctx, store, k.ID); err != nil {
+				return swept, fmt.Errorf("acknowledge expired write grant: %w", err)
+			}
 		}
 		if err := svc.deleteKey(ctx, k.ID); err != nil {
 			// One key that will not go must not stop the rest: the next pass tries

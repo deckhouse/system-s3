@@ -116,9 +116,11 @@ type StoreManager struct {
 	lastNotReadyMsg string
 	lastNotReadyAt  time.Time
 
-	// lastSweep is when the expired temporary keys were last cleaned up. Touched
-	// only from Start's goroutine.
-	lastSweep time.Time
+	// lastSweep is when the expired temporary keys were last cleaned up, and
+	// keySweeping is set while that runs. lastSweep is touched only from Start's
+	// goroutine; the sweep itself runs in one of its own.
+	lastSweep   time.Time
+	keySweeping atomic.Bool
 
 	// lastUploadSweep is when the unfinished uploads were last cleaned up, and
 	// uploadSweeping is set while that runs. lastUploadSweep is touched only from
@@ -308,25 +310,37 @@ func (m *StoreManager) publishDataPlanes(ctx context.Context) {
 // for nothing.
 const sweepInterval = 10 * time.Minute
 
-// sweep removes the expired temporary keys, no more often than sweepInterval.
+// sweep starts the removal of the expired temporary keys and of the unfinished
+// uploads. Neither waits for the other: the two clean up different things, and an
+// admin API that failed to list keys is no reason to leave a day's worth of
+// abandoned upload parts on the volume.
 func (m *StoreManager) sweep(ctx context.Context) {
 	now := m.clock()
 	if !m.lastSweep.IsZero() && now.Sub(m.lastSweep) < sweepInterval {
 		return
 	}
 	m.lastSweep = now
-
-	swept, err := m.driver.SweepExpiredTemporaryAccess(ctx, m.store)
-	if err != nil {
-		m.log.Error("unable to sweep expired temporary access keys", logger.Err(err))
-	} else if swept > 0 {
-		m.log.Info("removed expired temporary access keys", "count", swept)
-	}
-
-	// Not gated on the first sweep succeeding: the two clean up different things,
-	// and an admin API that failed to list keys is no reason to leave a day's worth
-	// of abandoned upload parts on the volume.
+	m.sweepKeys(ctx)
 	m.sweepUploads(ctx, now)
+}
+
+// sweepKeys starts a sweep of the expired temporary keys, never while the previous
+// one runs. Thousands of keys take minutes to delete, and the loop that converges
+// the store is not to wait for that.
+func (m *StoreManager) sweepKeys(ctx context.Context) {
+	if !m.keySweeping.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer m.keySweeping.Store(false)
+		swept, err := m.driver.SweepExpiredTemporaryAccess(ctx, m.store)
+		if err != nil {
+			m.log.Error("unable to sweep expired temporary access keys", logger.Err(err))
+		}
+		if swept > 0 {
+			m.log.Info("removed expired temporary access keys", "count", swept)
+		}
+	}()
 }
 
 // uploadSweepInterval is how often the unfinished uploads are cleaned up.

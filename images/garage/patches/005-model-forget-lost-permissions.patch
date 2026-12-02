@@ -1,0 +1,33 @@
+--- a/src/model/bucket_table.rs
++++ b/src/model/bucket_table.rs
+@@ -267,10 +267,16 @@ impl BucketParams {
+ 	}
+ }
+ 
++/// How long the entry of a key that has lost all permissions on a bucket is kept
++const NO_PERMISSION_RETENTION_MSEC: u64 = 3600 * 1000;
++
+ impl Crdt for BucketParams {
+ 	fn merge(&mut self, o: &Self) {
+ 		self.creation_date = std::cmp::min(self.creation_date, o.creation_date);
+ 		self.authorized_keys.merge(&o.authorized_keys);
++		let limit = now_msec().saturating_sub(NO_PERMISSION_RETENTION_MSEC);
++		self.authorized_keys
++			.retain(|_, perm| perm.is_any() || perm.timestamp > limit);
+ 
+ 		self.aliases.merge(&o.aliases);
+ 		self.local_aliases.merge(&o.local_aliases);
+--- a/src/util/crdt/map.rs
++++ b/src/util/crdt/map.rs
+@@ -50,6 +50,11 @@ where
+ 		self.vals.clear();
+ 	}
+ 
++	/// Keep only the values that satisfy the predicate
++	pub fn retain<F: FnMut(&K, &V) -> bool>(&mut self, mut f: F) {
++		self.vals.retain(|(k, v)| f(k, v));
++	}
++
+ 	/// Get a reference to the value assigned to a key
+ 	pub fn get(&self, k: &K) -> Option<&V> {
+ 		match self.vals.binary_search_by(|(k2, _)| k2.cmp(k)) {

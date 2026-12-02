@@ -1,0 +1,25 @@
+--- a/src/net/netapp.rs
++++ b/src/net/netapp.rs
+@@ -284,6 +284,12 @@ impl NetApp {
+ 					peer_addr, e
+ 				);
+ 			}
++			if let Err(e) = socket.set_nodelay(true) {
++				warn!(
++					"Failed to set nodelay on connection from {}: {}",
++					peer_addr, e
++				);
++			}
+ 
+ 			debug!(
+ 				"Incoming connection from {}, negotiating handshake...",
+@@ -354,6 +360,9 @@ impl NetApp {
+ 		if let Err(e) = set_keepalive(&stream) {
+ 			warn!("Failed to set keepalive on connection to {}: {}", ip, e);
+ 		}
++		if let Err(e) = stream.set_nodelay(true) {
++			warn!("Failed to set nodelay on connection to {}: {}", ip, e);
++		}
+ 		info!("Connected to {}, negotiating handshake...", ip);
+ 		ClientConn::init(self, stream, id).await?;
+ 		Ok(())

@@ -25,8 +25,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/deckhouse/system-s3/images/controller/internal/backend"
 )
 
 // adminClient is a minimal client for the Garage v2 admin API (served on the
@@ -441,14 +444,67 @@ func (c *adminClient) createExpiringKey(ctx context.Context, name string, expire
 	return &out, nil
 }
 
+const (
+	// keysPage is how many keys one ListKeys request asks for.
+	keysPage = 5000
+	// unpagedKeys is how many keys a Garage without paging lists at most.
+	unpagedKeys = 10000
+)
+
 // listKeys returns every access key in the cluster, with the expiry state Garage
 // keeps for each.
+//
+// Garage lists the keys in the order of their IDs, from offset on and including
+// it. A node without patches/002 ignores both parameters and answers with the
+// first unpagedKeys keys, which is the whole list only while it is shorter than
+// that. Such a node is there for the length of a rolling update.
 func (c *adminClient) listKeys(ctx context.Context) ([]keyListItem, error) {
-	var out []keyListItem
-	if err := c.do(ctx, http.MethodGet, "/v2/ListKeys", nil, &out); err != nil {
-		return nil, err
+	var keys []keyListItem
+	offset := ""
+	for {
+		query := url.Values{"limit": {strconv.Itoa(keysPage)}}
+		if offset != "" {
+			query.Set("offset", offset)
+		}
+		var page []keyListItem
+		if err := c.do(ctx, http.MethodGet, "/v2/ListKeys?"+query.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		if len(page) > keysPage || (offset != "" && len(page) > 0 && page[0].ID < offset) {
+			if len(page) < unpagedKeys {
+				return page, nil
+			}
+			return nil, backend.Unavailable(retryAfterUnreachable, fmt.Errorf(
+				"a Garage node that does not list the keys page by page answered, and there are more keys than it lists"))
+		}
+		last := offset
+		for _, k := range page {
+			if k.ID > last {
+				keys = append(keys, k)
+				last = k.ID
+			}
+		}
+		if len(page) < keysPage {
+			return keys, nil
+		}
+		if last == offset {
+			return nil, fmt.Errorf("the key listing does not advance past %s", offset)
+		}
+		offset = last
 	}
-	return out, nil
+}
+
+// keyExpired reports whether an access key exists and Garage has stopped honouring
+// it.
+func (c *adminClient) keyExpired(ctx context.Context, accessKeyID string) (bool, error) {
+	var out struct {
+		Expired bool `json:"expired"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v2/GetKeyInfo?id="+url.QueryEscape(accessKeyID), nil, &out)
+	if isNotFound(err) {
+		return false, nil
+	}
+	return out.Expired, err
 }
 
 // keyExists reports whether an access key with the given id exists.
