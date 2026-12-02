@@ -1,0 +1,32 @@
+date: "2026-12-02"
+
+summary: "A bucket can be given more temporary keys, keys and data are served at one address, consumers learn when their keys have to be replaced early, and issuing keys stays fast with many of them."
+
+highlights:
+  - "`SystemBucket` gets `spec.maxTemporaryKeys`: a bucket now allows 200 unexpired temporary keys by default instead of 50, and up to 2000."
+  - "Credentials and data are served at one address: `S3_STS_ENDPOINT` in the connection ConfigMap is now the same as `S3_ENDPOINT`, so clients that can only exchange a token at the S3 address, such as Distribution, work with the module."
+  - "The connection ConfigMap gets `S3_KEYS_GENERATION`, which changes when a StorageClass switch makes the issued keys stop working."
+
+new_features:
+  - "`SystemBucket` gets `spec.maxTemporaryKeys`, the number of unexpired temporary keys the bucket allows: 200 by default, from 2 to 2000. Before, it was 50 and could not be changed. Consumers that create several S3 clients in one process, such as Loki, take several keys per pod and could run out of them."
+  - "The credentials endpoint is served at the S3 address. `S3_STS_ENDPOINT` and `AWS_ENDPOINT_URL_STS` in the connection ConfigMap `<bucket>-s3-connection` get the same value as `S3_ENDPOINT` once every replica serves both. The `system-s3-sts` Service keeps working, so consumers configured with its address need no change."
+  - "The connection ConfigMap `<bucket>-s3-connection` gets `S3_KEYS_GENERATION`. Its value changes when the module switches the data to another StorageClass: the keys issued before the switch stop working at once, and the SDKs replace them only when they expire, up to 30 minutes later. A consumer can be restarted on the change, for example with the `pod-reloader.deckhouse.io/configmap-reload` annotation, or drop its cached key. While a migration runs, the value is published within 30 seconds."
+
+improvements:
+  - "Issuing a key for one bucket no longer waits for another bucket with many keys. Measured on three nodes: with about 450 keys in one bucket, issuing a key for another one took 10 seconds and could fail on the timeout; with 5000 keys it takes 0.11 seconds."
+  - "Calls of the controller to Garage take milliseconds instead of tens to hundreds of them, so keys are issued and revoked faster."
+  - "Garage forgets keys that have expired and been removed: their entries leave a bucket an hour after the key loses its permissions, and the keys leave the key table a day after the deletion. Before, they stayed for good and slowed down every S3 request to the bucket and every key listing."
+  - "The `D8SystemS3TooManyTemporaryKeys` alert fires at 5000 unexpired temporary keys in the cluster instead of 500."
+
+fixes:
+  - "The controller sees every key of the cluster, not only the first 10000. Past 10000 keys, the per-bucket limit was undercounted, expired keys and the key of the data copier could stay, and a StorageClass switch could wait for a key it could not see."
+  - "The log of the `controller` container no longer shows `[controller-runtime] log.SetLogger(...) was never called; logs will not be displayed` with a stack trace. The messages of the controller-runtime cache and of the Kubernetes client inside the controller, such as `Failed to watch` when the controller cannot list a resource, were dropped; they are now written to the controller log in the same format as its other messages."
+
+upgrade_notes:
+  - "Nothing has to be done by hand. The Garage pods restart with the new image. Until every replica of the data plane is updated, `S3_STS_ENDPOINT` keeps the `system-s3-sts` address, and pods that read the old value keep working with it."
+
+known_issues:
+  - "While no Garage replica is ready, for example after a loss of quorum, the S3 address refuses connections, so requests for keys at it fail too. The `system-s3-sts` Service answers them with 503 and `Retry-After`."
+
+docs:
+  - "The documentation describes what consumers see when the data is switched to another StorageClass and how to replace the keys early: restart on `S3_KEYS_GENERATION` with pod-reloader, drop the cached key in the application, or restart by hand."
