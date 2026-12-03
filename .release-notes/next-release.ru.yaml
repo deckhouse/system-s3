@@ -20,6 +20,3 @@ highlights: []
 #     to: "1.1"
 #     changelog_url: "https://..."
 #     notes: "..."
-
-fixes:
-  - "SecurityPolicyException Garage создаётся, только если в кластере есть API `deckhouse.io/v1alpha1` SecurityPolicyException. На Deckhouse 1.72 и 1.73 с включённым admission-policy-engine модуль создавал его, хотя такой CRD в этих версиях нет, и выкат модуля падал с ошибкой `no matches for kind \"SecurityPolicyException\"`."
