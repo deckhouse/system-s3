@@ -2,11 +2,11 @@ module github.com/deckhouse/system-s3/api
 
 go 1.27.5
 
-require k8s.io/apimachinery v0.34.1
+require k8s.io/apimachinery v0.34.13
 
 require (
 	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
-	github.com/go-logr/logr v1.4.2 // indirect
+	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
