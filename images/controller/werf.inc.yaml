@@ -12,6 +12,7 @@ git:
     stageDependencies:
       install:
         - '**/*'
+      setup: []
     excludePaths:
       - images/{{ $.ImageName }}/werf.yaml
 
@@ -25,7 +26,7 @@ from: {{ index $.Images "builder/golang" }}
 final: false
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
     add: /src
     to: /src
     before: install
@@ -34,6 +35,9 @@ mount:
 {{ include "mount points for golang builds" . }}
 
 secrets:
+{{- if eq $.SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 - id: GOPROXY
   value: {{ .GOPROXY }}
 {{ include "secret for private go modules" . }}
@@ -53,12 +57,13 @@ shell:
 
 ---
 image: {{ .ModuleNamePrefix }}{{ .ImageName }}
+vex: images/controller/known_vulnerabilities.vex
 from: {{ index $.Images "base/distroless" }}
 # An import is keyed on file content, not on mode: without this the pre-fix stage stays cached.
 fromCacheVersion: "1"
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
     add: /{{ $.ImageName }}
     to: /{{ $.ImageName }}
     before: setup
@@ -67,11 +72,3 @@ git:
 imageSpec:
   config:
     entrypoint: ["/{{ $.ImageName }}"]
-
-{{- /*
-Attach an OpenVEX attestation to the controller image so trivy suppresses the
-unfixable golang.org/x/crypto/openpgp advisory (GO-2026-5932) reported against
-the controller binary. Predicate:
-/images/controller/known_vulnerabilities.vex (per the "vex mitigation" template).
-*/ -}}
-{{- include "vex mitigation" (list $ $.ImageName) }}

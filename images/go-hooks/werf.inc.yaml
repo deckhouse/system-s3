@@ -10,6 +10,7 @@ git:
         - '**/go.mod'
         - '**/go.sum'
         - '**/*.go'
+      setup: []
 
 shell:
   install:
@@ -21,7 +22,7 @@ from: {{ index $.Images "builder/golang" }}
 final: false
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
     add: /src
     to: /usr/src/app
     before: install
@@ -30,6 +31,9 @@ mount:
 {{ include "mount points for golang builds" . }}
 
 secrets:
+{{- if eq $.SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 - id: GOPROXY
   value: {{ .GOPROXY }}
 {{ include "secret for private go modules" . }}

@@ -20,6 +20,7 @@ git:
     stageDependencies:
       install:
         - "**/*"
+      setup: []
 
 secrets:
 - id: SOURCE_REPO
@@ -37,7 +38,7 @@ from: {{ index $.Images "builder/distroless" }}
 final: false
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
     add: /src
     to: /src
     before: install
@@ -113,11 +114,11 @@ image: {{ .ModuleNamePrefix }}{{ .ImageName }}
 from: {{ index $.Images "base/distroless" }}
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-runtime-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-runtime-artifact
     add: /relocate
     to: /
     before: setup
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-artifact
     add: /garage
     to: /garage
     before: setup

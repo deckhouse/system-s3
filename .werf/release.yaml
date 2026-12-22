@@ -18,6 +18,7 @@ git:
   stageDependencies:
     install:
     - '**/*'
+    setup: []
 import:
   - from: {{ index $.Images "yq" }}
     add: /usr/bin/yq
@@ -67,10 +68,16 @@ shell:
             exit 1
             ;;
         esac
-        : > /changelog.yaml
+        # Development artifacts carry no release notes until a release is cut.
+        yq -n '{"version": "{{ env "MODULES_MODULE_TAG" "local" }}", "module": "system-s3", "development": true}' > /changelog.yaml
       fi
 ---
 image: release-channel-version
+imageSpec:
+  config:
+    labels:
+      io.deckhouse.package.type: Module
+      io.deckhouse.package.version: '{{ env "MODULES_MODULE_TAG" "local" }}'
 from: scratch
 git:
   - add: /
@@ -81,8 +88,9 @@ git:
       - openapi
     excludePaths:
       - docs/internal
+    stageDependencies: {setup: []}
 import:
-  - image: release-channel-version-artifact
+  - from: release-channel-version-artifact
     add: /
     to: /
     after: install
@@ -90,11 +98,11 @@ import:
       - version.json
       - changelog.yaml
       - module.yaml
-  - image: docs-generator
+  - from: docs-generator
     add: /docs/RELEASE_NOTES.md
     to: /docs/RELEASE_NOTES.md
     after: install
-  - image: docs-generator
+  - from: docs-generator
     add: /docs/RELEASE_NOTES.ru.md
     to: /docs/RELEASE_NOTES.ru.md
     after: install
