@@ -71,7 +71,7 @@ func splitOrdinal(name string) (string, int32, bool) {
 	if i <= 0 || i == len(name)-1 {
 		return "", 0, false
 	}
-	n, err := strconv.Atoi(name[i+1:])
+	n, err := strconv.ParseInt(name[i+1:], 10, 32)
 	if err != nil || n < 0 {
 		return "", 0, false
 	}

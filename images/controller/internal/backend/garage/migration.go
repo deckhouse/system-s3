@@ -253,8 +253,8 @@ func (d *Driver) servingFromEndpoint(ctx context.Context, store *backend.Store) 
 // parseIncarnation reads an incarnation written as a label or a ConfigMap value,
 // with anything absent or unreadable meaning the first one.
 func parseIncarnation(value string) int32 {
-	n, err := strconv.Atoi(value)
-	if err != nil || n < int(firstIncarnation) {
+	n, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || n < int64(firstIncarnation) {
 		return firstIncarnation
 	}
 	return int32(n)
@@ -286,7 +286,7 @@ func parseMigrationState(data map[string]string) migrationState {
 	// cost the whole drain: the state written by the cutover read back as
 	// converged, the phase never reached the decommission, and the cluster that
 	// was supposed to be removed after the switch was kept forever.
-	if n, err := strconv.Atoi(data[migrationKeyOther]); err == nil && n >= int(firstIncarnation) {
+	if n, err := strconv.ParseInt(data[migrationKeyOther], 10, 32); err == nil && n >= int64(firstIncarnation) {
 		state.other = int32(n)
 	}
 	if !knownPhase(state.phase) {
