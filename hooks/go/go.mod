@@ -3,7 +3,7 @@ module github.com/deckhouse/system-s3/hooks/go
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.32.0
+	github.com/deckhouse/sds-common-lib v0.32.2
 	github.com/deckhouse/deckhouse/pkg/log v0.3.0
 	github.com/deckhouse/module-sdk v0.14.2
 	github.com/google/cel-go v0.30.0
