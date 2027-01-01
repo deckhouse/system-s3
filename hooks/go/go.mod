@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/deckhouse/sds-common-lib v0.32.3
 	github.com/deckhouse/deckhouse/pkg/log v0.3.0
-	github.com/deckhouse/module-sdk v0.14.2
+	github.com/deckhouse/module-sdk v0.14.4
 	github.com/google/cel-go v0.30.0
 	github.com/itchyny/gojq v0.12.21
 	github.com/tidwall/gjson v1.22.2
@@ -23,7 +23,7 @@ require (
 	github.com/DataDog/gostackparse v0.7.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/caarlos0/env/v11 v11.4.1 // indirect
+	github.com/caarlos0/env/v11 v11.4.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudflare/cfssl v1.6.5 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
